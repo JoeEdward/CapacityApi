@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"math/rand"
 	"net/http"
 	"strconv"
@@ -32,7 +33,7 @@ func (server *Server) HandleGenerateAccessToken(w http.ResponseWriter, r *http.R
 
 	token, err := server.DB.APIToken.Query().Where(apitoken.Token(body.Token)).Only(context.Background())
 	if err != nil {
-		http.Error(w, "Token not found", http.StatusNotFound)
+		http.Error(w, fmt.Sprintf("Token not found: %s %s", body.Token, err), http.StatusNotFound)
 		return
 	}
 
@@ -44,6 +45,12 @@ func (server *Server) HandleGenerateAccessToken(w http.ResponseWriter, r *http.R
 	baseAccessToken := rand.Int()
 	actualAccessToken := base64.StdEncoding.EncodeToString([]byte(strconv.Itoa(baseAccessToken)))
 
+	err = createTokenInRedis(w, server, actualAccessToken)
+	if err != nil {
+		http.Error(w, "Redis Error", http.StatusInternalServerError)
+		return
+	}
+
 	response := GenerateTokenResponse{
 		AccessToken: actualAccessToken,
 		Message:     "Access token generated successfully",
@@ -53,5 +60,22 @@ func (server *Server) HandleGenerateAccessToken(w http.ResponseWriter, r *http.R
 
 	if err != nil {
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
 	}
+}
+
+func createTokenInRedis(w http.ResponseWriter, server *Server, token string) (err error) {
+	key := fmt.Sprintf("token:%s", token)
+	redisToken := map[string]interface{}{
+		"token":  token,
+		"expiry": time.Now().Add(time.Hour * 2),
+	}
+	jsonData, err := json.Marshal(redisToken)
+	if err != nil {
+		return
+	}
+
+	_, err = server.Redis.Set(context.Background(), key, jsonData, time.Hour*2).Result()
+
+	return
 }

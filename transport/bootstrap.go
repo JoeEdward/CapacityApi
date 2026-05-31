@@ -27,12 +27,55 @@ func setupRouter() *mux.Router {
 func setupRedis() *redis.Client {
 	db, _ := strconv.Atoi(os.Getenv("REDIS_DB"))
 
-	return redis.NewClient(&redis.Options{
+	rdb := redis.NewClient(&redis.Options{
 		Addr:     fmt.Sprintf("%s:%s", os.Getenv("REDIS_HOST"), os.Getenv("REDIS_PORT")),
 		Password: os.Getenv("REDIS_PASSWORD"), // no password
 		DB:       db,                          // use default DB
 		Protocol: 2,
 	})
+
+	// Build Token Index
+	indexes, err := rdb.Do(context.Background(), "FT._LIST").StringSlice()
+	if err != nil {
+		panic(fmt.Errorf("failed to list redis indexes: %w", err))
+	}
+
+	// Check if our index is in the slice
+	exists := false
+	for _, idx := range indexes {
+		if idx == "idx:tokens" {
+			exists = true
+			break
+		}
+	}
+
+	// Only create it if it doesn't exist
+	if !exists {
+		_, err := rdb.FTCreate(
+			context.Background(),
+			"idx:tokens",
+			&redis.FTCreateOptions{
+				OnJSON: true,
+				Prefix: []interface{}{"token:"},
+			},
+			&redis.FieldSchema{
+				FieldName: "$.token",
+				As:        "token",
+				FieldType: redis.SearchFieldTypeText,
+			},
+			&redis.FieldSchema{
+				FieldName: "$.expiry",
+				As:        "expiry",
+				FieldType: redis.SearchFieldTypeText,
+			},
+		).Result()
+
+		if err != nil {
+			panic(err)
+		}
+	}
+
+	return rdb
 }
 
 func MakeServer() *Server {
@@ -51,10 +94,6 @@ func MakeServer() *Server {
 	if err != nil {
 		log.Fatalf("failed opening connection to mysql: %v", err)
 	}
-	// Can ignore close error as application would die anyway
-	defer func(client *ent.Client) {
-		_ = client.Close()
-	}(client)
 
 	if err := client.Schema.Create(context.Background()); err != nil {
 		log.Fatalf("failed creating schema resources: %v", err)

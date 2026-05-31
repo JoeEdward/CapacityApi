@@ -1,8 +1,7 @@
-package middleware
+package transport
 
 import (
 	"CapacityApp/ent/apitoken"
-	"CapacityApp/transport"
 	"context"
 	"net/http"
 	"time"
@@ -10,7 +9,7 @@ import (
 	"github.com/gorilla/mux"
 )
 
-func ApiAuthMiddleware(server *transport.Server) mux.MiddlewareFunc {
+func ApiAuthMiddleware(server *Server) mux.MiddlewareFunc {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			token := r.Header.Get("Authorization")
